@@ -59,8 +59,8 @@ export default function NewAuditPage() {
   const [sitemapMaxUrls, setSitemapMaxUrls] = useState<number | string>(500);
   const [sitemapLoading, setSitemapLoading] = useState(false);
   const [sitemapDiscovered, setSitemapDiscovered] = useState<string[]>([]);
-  // The audit API accepts at most 500 URLs per job; respect the chosen scope within that cap.
-  const sitemapTargets = sitemapDiscovered.slice(0, Math.min(Number(sitemapMaxUrls) || 500, 500));
+  // The audit API accepts at most 2,000 URLs per job; respect the chosen scope within that cap.
+  const sitemapTargets = sitemapDiscovered.slice(0, Math.min(Number(sitemapMaxUrls) || 2000, 2000));
   const [isSitemapIndex, setIsSitemapIndex] = useState(false);
   const [childSitemaps, setChildSitemaps] = useState<ChildSitemap[]>([]);
   const [selectedChildUrls, setSelectedChildUrls] = useState<Set<string>>(new Set());
@@ -1123,7 +1123,9 @@ export default function NewAuditPage() {
                     >
                       <option value={100}>100 URLs</option>
                       <option value={200}>200 URLs</option>
-                      <option value={500}>500 URLs (Maximum)</option>
+                      <option value={500}>500 URLs (Recommended)</option>
+                      <option value={1000}>1,000 URLs</option>
+                      <option value={2000}>2,000 URLs (Maximum)</option>
                     </select>
                     <button
                       type="button"

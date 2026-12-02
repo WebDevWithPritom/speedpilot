@@ -22,11 +22,13 @@ export async function executeAuditAsync(
   customKeys?: CustomAuditKeys
 ): Promise<boolean> {
   const startTime = Date.now();
+  // Atomically claim the execution so concurrent runners (background wave + batch calls) never audit it twice.
+  const claimed = await prisma.auditExecution.updateMany({
+    where: { id: executionId, status: "QUEUED" },
+    data: { status: "AUDITING", errorMessage: null, claimedAt: new Date() },
+  });
+  if (claimed.count === 0) return false;
   try {
-    await prisma.auditExecution.update({
-      where: { id: executionId },
-      data: { status: "AUDITING", errorMessage: null },
-    });
 
     const activeClient = customKeys?.googleKey
       ? new PageSpeedClient({ apiKey: customKeys.googleKey, timeoutMs: 48_000 })

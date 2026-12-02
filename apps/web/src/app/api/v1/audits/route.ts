@@ -101,6 +101,17 @@ export async function POST(req: NextRequest) {
 
     const totalExecutionsCount = normalizedList.length * devicesToRun.length;
 
+    // The results page loads every execution in one response (~1 KB each; Vercel caps responses at 4.5 MB).
+    const MAX_EXECUTIONS_PER_JOB = 2000;
+    if (totalExecutionsCount > MAX_EXECUTIONS_PER_JOB) {
+      return NextResponse.json(
+        {
+          error: `This audit would run ${totalExecutionsCount} page tests (${normalizedList.length} URLs × ${devicesToRun.length} device${devicesToRun.length > 1 ? "s" : ""}). The limit is ${MAX_EXECUTIONS_PER_JOB} per audit: choose Mobile or Desktop only, or split the URLs into several audits.`,
+        },
+        { status: 400 }
+      );
+    }
+
     // Create AuditJob container
     const auditJob = await prisma.auditJob.create({
       data: {
@@ -114,52 +125,52 @@ export async function POST(req: NextRequest) {
     });
 
     // Create ProjectURLs and AuditExecutions
-    const executionTasks: Array<{ executionId: string; url: string; device: "MOBILE" | "DESKTOP" }> = [];
-
-    for (const url of normalizedList) {
-      const projectUrl = await prisma.projectURL.upsert({
-        where: {
-          projectId_normalizedUrl: {
-            projectId: project.id,
-            normalizedUrl: url,
-          },
-        },
-        update: {},
-        create: {
-          projectId: project.id,
-          url,
-          normalizedUrl: url,
-        },
+    // Bulk-insert in chunks (thousands of URLs would time out as one-by-one writes)
+    const CHUNK = 1000;
+    for (let i = 0; i < normalizedList.length; i += CHUNK) {
+      await prisma.projectURL.createMany({
+        data: normalizedList.slice(i, i + CHUNK).map((url) => ({ projectId: project.id, url, normalizedUrl: url })),
+        skipDuplicates: true,
       });
-
-      for (const device of devicesToRun) {
-        const execution = await prisma.auditExecution.create({
-          data: {
-            auditJobId: auditJob.id,
-            projectUrlId: projectUrl.id,
-            url,
-            device,
-            status: "QUEUED",
-          },
-        });
-
-        executionTasks.push({
-          executionId: execution.id,
-          url,
-          device,
-        });
-      }
+    }
+    const urlIdByNormalized = new Map<string, string>();
+    for (let i = 0; i < normalizedList.length; i += CHUNK) {
+      const rows = await prisma.projectURL.findMany({
+        where: { projectId: project.id, normalizedUrl: { in: normalizedList.slice(i, i + CHUNK) } },
+        select: { id: true, normalizedUrl: true },
+      });
+      for (const r of rows) urlIdByNormalized.set(r.normalizedUrl, r.id);
     }
 
-    // Trigger async processing in background using turbo parallel concurrency queue
-    // Using Next.js after() ensures Vercel Serverless keeps the function alive after 202 response
+    const executionTasks: Array<{ executionId: string; url: string; device: "MOBILE" | "DESKTOP" }> = [];
+    for (const url of normalizedList) {
+      for (const device of devicesToRun) {
+        executionTasks.push({ executionId: crypto.randomUUID(), url, device });
+      }
+    }
+    for (let i = 0; i < executionTasks.length; i += CHUNK) {
+      await prisma.auditExecution.createMany({
+        data: executionTasks.slice(i, i + CHUNK).map((t) => ({
+          id: t.executionId,
+          auditJobId: auditJob.id,
+          projectUrlId: urlIdByNormalized.get(t.url)!,
+          url: t.url,
+          device: t.device,
+          status: "QUEUED",
+        })),
+      });
+    }
+
+    // Kick off one parallel wave in the background (after() keeps the function alive past the 202).
+    // Only one wave so it finishes inside maxDuration; the results page's process-batch calls drain the rest.
     const CONCURRENCY_LIMIT = 8;
+    const firstWave = executionTasks.slice(0, CONCURRENCY_LIMIT);
     after(async () => {
       try {
         let taskIndex = 0;
         async function runWorker() {
-          while (taskIndex < executionTasks.length) {
-            const currentTask = executionTasks[taskIndex++];
+          while (taskIndex < firstWave.length) {
+            const currentTask = firstWave[taskIndex++];
             if (!currentTask) break;
             try {
               await executeAuditAsync(
@@ -184,7 +195,7 @@ export async function POST(req: NextRequest) {
         }
 
         const workers = Array.from(
-          { length: Math.min(CONCURRENCY_LIMIT, executionTasks.length) },
+          { length: firstWave.length },
           () => runWorker()
         );
         await Promise.all(workers);

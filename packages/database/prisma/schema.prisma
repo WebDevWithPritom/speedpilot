@@ -209,6 +209,7 @@ model AuditExecution {
   retryCount      Int                  @default(0)
   errorMessage    String?              @db.Text
   executionTimeMs Int?
+  claimedAt       DateTime?            // set when a runner claims it; used to recover only genuinely orphaned runs
   auditJob        AuditJob             @relation(fields: [auditJobId], references: [id], onDelete: Cascade)
   projectUrl      ProjectURL           @relation(fields: [projectUrlId], references: [id], onDelete: Cascade)
   lighthouse      LighthouseResult?

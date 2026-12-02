@@ -15,11 +15,7 @@ export async function POST(
 
     const job = await prisma.auditJob.findFirst({
       where: { id: jobId, workspaceId: workspace.id },
-      include: {
-        executions: {
-          select: { id: true, url: true, device: true, status: true, errorMessage: true },
-        },
-      },
+      select: { id: true, totalUrls: true },
     });
 
     if (!job) {
@@ -38,37 +34,50 @@ export async function POST(
       select: { id: true, url: true, device: true },
     });
 
-    // 2. If no QUEUED executions remain, check for any orphaned in-flight executions (AUDITING, FETCHING) from crashed serverless calls
-    if (queuedExecutions.length === 0) {
-      const stuckExecutions = await prisma.auditExecution.findMany({
+    // 2. Nothing QUEUED: recover orphaned in-flight runs (claimed > 2 min ago — functions die at 60s),
+    //    otherwise wait briefly for live runs from another worker instead of declaring the job finished.
+    const IN_FLIGHT = ["AUDITING", "FETCHING", "ANALYZING_AI"];
+    const waitDeadline = Date.now() + 15_000;
+    let liveInFlight = 0;
+    while (queuedExecutions.length === 0) {
+      const recovered = await prisma.auditExecution.updateMany({
         where: {
           auditJobId: job.id,
-          status: { in: ["AUDITING", "FETCHING"] },
+          status: { in: IN_FLIGHT },
+          OR: [{ claimedAt: null }, { claimedAt: { lt: new Date(Date.now() - 120_000) } }],
         },
-        select: { id: true },
+        data: { status: "QUEUED", errorMessage: null },
       });
-
-      if (stuckExecutions.length > 0) {
-        // Recover orphaned executions back to QUEUED
-        await prisma.auditExecution.updateMany({
-          where: {
-            id: { in: stuckExecutions.map((e) => e.id) },
-          },
-          data: {
-            status: "QUEUED",
-            errorMessage: null,
-          },
+      if (recovered.count === 0) {
+        liveInFlight = await prisma.auditExecution.count({
+          where: { auditJobId: job.id, status: { in: IN_FLIGHT } },
         });
-
-        queuedExecutions = await prisma.auditExecution.findMany({
-          where: {
-            auditJobId: job.id,
-            status: "QUEUED",
-          },
-          take: BATCH_SIZE,
-          select: { id: true, url: true, device: true },
-        });
+        if (liveInFlight === 0 || Date.now() > waitDeadline) break;
+        await new Promise((r) => setTimeout(r, 3000));
       }
+      queuedExecutions = await prisma.auditExecution.findMany({
+        where: { auditJobId: job.id, status: "QUEUED" },
+        take: BATCH_SIZE,
+        select: { id: true, url: true, device: true },
+      });
+    }
+
+    // Still running elsewhere after waiting — report progress without finalising the job.
+    if (queuedExecutions.length === 0 && liveInFlight > 0) {
+      const refreshed = await prisma.auditJob.findUnique({
+        where: { id: job.id },
+        select: { completedUrls: true, totalUrls: true },
+      });
+      return NextResponse.json({
+        data: {
+          batchProcessed: 0,
+          remainingQueued: liveInFlight,
+          totalCompleted: refreshed?.completedUrls ?? 0,
+          totalUrls: refreshed?.totalUrls ?? job.totalUrls,
+          isAllFinished: false,
+          status: "PROCESSING",
+        },
+      });
     }
 
     // 3. If there are still 0 executions, then every execution in the job is finished (COMPLETED or FAILED)

@@ -22,13 +22,13 @@ export const CreateProjectSchema = z.object({
 });
 
 export const BulkUrlIngestSchema = z.object({
-  urls: z.array(z.string().min(1)).min(1, "At least one URL must be provided").max(500),
+  urls: z.array(z.string().min(1)).min(1, "At least one URL must be provided").max(2000),
 });
 
 export const TriggerAuditSchema = z.object({
   projectId: z.string().uuid("Valid project ID is required"),
   deviceMode: DeviceModeSchema.default("BOTH"),
-  urls: z.array(z.string().url("Must be valid URL")).min(1, "At least one URL is required").max(500, "A single audit can include at most 500 URLs. Narrow your selection or split it into several audits."),
+  urls: z.array(z.string().url("Must be valid URL")).min(1, "At least one URL is required").max(2000, "A single audit can include at most 2,000 URLs. Narrow your selection or split it into several audits."),
 });
 
 export const SitemapImportSchema = z.object({
