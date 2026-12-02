@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@speedpilot/database";
 import { getOrCreateDefaultWorkspace } from "@/lib/db";
 import { validateAndNormalizeUrl } from "@speedpilot/shared";
+import { safeFetch } from "@speedpilot/security";
 import crypto from "crypto";
 
 export const revalidate = 0;
@@ -166,7 +167,7 @@ export async function PATCH(req: NextRequest) {
       if (activeHooks.length > 0) {
         Promise.allSettled(
           activeHooks.map((hook) =>
-            fetch(hook.url, {
+            safeFetch(hook.url, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({

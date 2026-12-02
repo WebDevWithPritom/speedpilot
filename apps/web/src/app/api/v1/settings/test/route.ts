@@ -9,9 +9,10 @@ export async function POST(req: NextRequest) {
     const { type, apiKey, provider, model, baseUrl } = body;
 
     const isKeylessAllowed = provider === "OLLAMA";
+    // Never send server-side env keys to a caller-supplied base URL.
     const keyToTest =
       (apiKey || "").trim() ||
-      (type === "GOOGLE_PSI"
+      (baseUrl && type !== "GOOGLE_PSI" ? "" : type === "GOOGLE_PSI"
         ? process.env.GOOGLE_PAGESPEED_API_KEY
         : process.env.GROQ_API_KEY ||
           process.env.CEREBRAS_API_KEY ||

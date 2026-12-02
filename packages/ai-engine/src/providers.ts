@@ -98,7 +98,8 @@ export function buildProviderCandidates(req: {
       explicit === "GEMINI" ? envGetter?.() || process.env.GOOGLE_PAGESPEED_API_KEY
       : explicit === "OLLAMA" ? "ollama"
       : envGetter?.();
-    const key = req.apiKey || envKey || "";
+    // Never send server-side env keys to a caller-supplied base URL.
+    const key = req.apiKey || (safeBaseUrl ? "" : envKey) || "";
     if (!key && explicit !== "OLLAMA") return [];
     if (req.baseUrl && !safeBaseUrl) return [];
     return [{ provider: explicit, apiKey: key || "ollama", baseUrl: safeBaseUrl, model: req.model }];
