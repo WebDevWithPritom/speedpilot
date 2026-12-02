@@ -7,6 +7,16 @@ const JWT_SECRET = new TextEncoder().encode(
 
 const AUTH_COOKIE_NAME = "sp_auth_token";
 
+const IDENTITY_HEADERS = [
+  "x-user-id",
+  "x-user-email",
+  "x-user-name",
+  "x-user-role",
+  "x-user-tier",
+  "x-workspace-id",
+  "x-workspace-name",
+];
+
 // Routes that do NOT require authentication
 const PUBLIC_PREFIXES = [
   "/login",
@@ -77,9 +87,12 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL(redirectUrl, req.url));
   }
 
-  // If public route and unauthenticated, proceed without auth headers
+  // If public route and unauthenticated, proceed without auth headers.
+  // Strip any client-supplied identity headers so they can't impersonate a workspace/tier.
   if (isPublic && !authPayload) {
-    return NextResponse.next();
+    const anonHeaders = new Headers(req.headers);
+    for (const h of IDENTITY_HEADERS) anonHeaders.delete(h);
+    return NextResponse.next({ request: { headers: anonHeaders } });
   }
 
   // 3. Unauthenticated request to a protected route

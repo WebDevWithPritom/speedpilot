@@ -3,6 +3,12 @@ import { razorpay } from "@/lib/razorpay";
 import { getOrCreateDefaultWorkspace } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
+  if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+    return NextResponse.json(
+      { error: "Online payments are not enabled yet. Please check back soon." },
+      { status: 503 }
+    );
+  }
   try {
     const body = await req.json().catch(() => ({}));
     const plan = body.planCode === "AGENCY" ? "AGENCY" : body.planCode === "STARTER" ? "STARTER" : "PRO";

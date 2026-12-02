@@ -35,6 +35,7 @@ const navigationItems = [
 export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
+  const [workspaceName, setWorkspaceName] = useState("Default");
 
   useEffect(() => {
     try {
@@ -42,6 +43,10 @@ export function Sidebar() {
     } catch {
       // Ignore storage access errors
     }
+    fetch("/api/v1/auth/me")
+      .then((res) => res.json())
+      .then((data) => data?.user?.workspaceName && setWorkspaceName(data.user.workspaceName))
+      .catch(() => {});
   }, []);
 
   const toggleCollapsed = () => {
@@ -95,7 +100,11 @@ export function Sidebar() {
       {/* Nav List */}
       <nav className={`flex-1 py-4 space-y-1 overflow-y-auto ${collapsed ? "px-2" : "px-3"}`}>
         {navigationItems.map((item) => {
-          const isActive = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
+          const matches = (href: string) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
+          // Highlight only the most specific matching item (e.g. /audits/new → Bulk Auditor, not Audits & History)
+          const isActive =
+            matches(item.href) &&
+            !navigationItems.some((o) => o.href.length > item.href.length && matches(o.href));
           const Icon = item.icon;
 
           return (
@@ -125,8 +134,8 @@ export function Sidebar() {
         <div className="p-4 border-t border-border">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>Workspace</span>
-            <span className="px-1.5 py-0.5 rounded bg-secondary font-mono font-medium text-foreground">
-              Default
+            <span className="px-1.5 py-0.5 rounded bg-secondary font-mono font-medium text-foreground truncate max-w-[60%]" title={workspaceName}>
+              {workspaceName}
             </span>
           </div>
           <div className="mt-2 text-[11px] text-muted-foreground/80">
