@@ -59,6 +59,8 @@ export default function NewAuditPage() {
   const [sitemapMaxUrls, setSitemapMaxUrls] = useState<number | string>(500);
   const [sitemapLoading, setSitemapLoading] = useState(false);
   const [sitemapDiscovered, setSitemapDiscovered] = useState<string[]>([]);
+  // The audit API accepts at most 500 URLs per job; respect the chosen scope within that cap.
+  const sitemapTargets = sitemapDiscovered.slice(0, Math.min(Number(sitemapMaxUrls) || 500, 500));
   const [isSitemapIndex, setIsSitemapIndex] = useState(false);
   const [childSitemaps, setChildSitemaps] = useState<ChildSitemap[]>([]);
   const [selectedChildUrls, setSelectedChildUrls] = useState<Set<string>>(new Set());
@@ -360,7 +362,7 @@ export default function NewAuditPage() {
         if (sitemapDiscovered.length === 0) {
           throw new Error("Please click 'Discover URLs' first so SpeedPilot can extract the web pages from the sitemap.");
         }
-        targetUrls = sitemapDiscovered;
+        targetUrls = sitemapTargets;
       } else if (activeTab === "agentic") {
         if (agenticDiscovered.length === 0) {
           throw new Error("Please run the Agentic Crawler first by clicking 'Launch Agentic Crawl'.");
@@ -1121,9 +1123,7 @@ export default function NewAuditPage() {
                     >
                       <option value={100}>100 URLs</option>
                       <option value={200}>200 URLs</option>
-                      <option value={500}>500 URLs (Recommended)</option>
-                      <option value={1000}>1,000 URLs</option>
-                      <option value="ALL">All URLs (Maximum)</option>
+                      <option value={500}>500 URLs (Maximum)</option>
                     </select>
                     <button
                       type="button"
@@ -1218,19 +1218,21 @@ export default function NewAuditPage() {
                   <div className="font-semibold text-emerald-500 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4" />
-                      Ready to Audit: {sitemapDiscovered.length} Selected Web Page URLs
+                      Ready to Audit: {sitemapTargets.length} Selected Web Page URLs
                     </span>
                     <span className="text-[11px] text-muted-foreground font-normal">
-                      Filtered & XMLs excluded
+                      {sitemapTargets.length < sitemapDiscovered.length
+                        ? `First ${sitemapTargets.length} of ${sitemapDiscovered.length} (scope limit)`
+                        : "Filtered & XMLs excluded"}
                     </span>
                   </div>
                   <div className="max-h-36 overflow-y-auto space-y-1 font-mono text-[11px] text-muted-foreground bg-background/50 p-2.5 rounded-lg border border-border/50">
-                    {sitemapDiscovered.slice(0, 15).map((u, i) => (
+                    {sitemapTargets.slice(0, 15).map((u, i) => (
                       <div key={i} className="truncate">• {u}</div>
                     ))}
-                    {sitemapDiscovered.length > 15 && (
+                    {sitemapTargets.length > 15 && (
                       <div className="italic text-muted-foreground/60 pt-1">
-                        + {sitemapDiscovered.length - 15} more URLs ready for execution
+                        + {sitemapTargets.length - 15} more URLs ready for execution
                       </div>
                     )}
                   </div>

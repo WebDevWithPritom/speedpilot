@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     const parsed = TriggerAuditSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json({ error: "Validation failed", details: parsed.error.format() }, { status: 400 });
+      return NextResponse.json({ error: parsed.error.issues[0]?.message || "Validation failed", details: parsed.error.format() }, { status: 400 });
     }
 
     const { projectId, deviceMode, urls } = parsed.data;

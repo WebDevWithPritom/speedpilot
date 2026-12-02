@@ -28,7 +28,7 @@ export const BulkUrlIngestSchema = z.object({
 export const TriggerAuditSchema = z.object({
   projectId: z.string().uuid("Valid project ID is required"),
   deviceMode: DeviceModeSchema.default("BOTH"),
-  urls: z.array(z.string().url("Must be valid URL")).min(1, "At least one URL is required").max(500),
+  urls: z.array(z.string().url("Must be valid URL")).min(1, "At least one URL is required").max(500, "A single audit can include at most 500 URLs. Narrow your selection or split it into several audits."),
 });
 
 export const SitemapImportSchema = z.object({
