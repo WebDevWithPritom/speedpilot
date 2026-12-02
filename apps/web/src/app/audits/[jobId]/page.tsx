@@ -780,7 +780,7 @@ Exported from SpeedPilot SaaS Team Console`;
             </p>
             {hasTimedOutExecutions && (
               <div className="pt-2 text-[11px] text-foreground border-t border-amber-500/20">
-                💡 <strong>Serverless Safe Auto-Batching:</strong> On serverless hosts (like Vercel), massive audits with 50+ or 500+ URLs are paused at the 60s execution limit to prevent data loss. Clicking <strong>Resume Audit</strong> processes the remaining URLs in continuous background chunks without re-running completed pages.
+                💡 <strong>Runs on the server:</strong> Large audits are processed in batches on our servers, so you can close this tab and come back later. If a run ever stalls, opening this page or clicking <strong>Resume Audit</strong> picks it up without re-running completed pages.
               </div>
             )}
             {filteredExecutions.some((e: any) => e.errorMessage?.includes("429")) && (

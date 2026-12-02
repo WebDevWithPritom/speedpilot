@@ -186,6 +186,7 @@ model AuditJob {
   errorMessage  String?          @db.Text
   startedAt     DateTime?
   completedAt   DateTime?
+  drainerAt     DateTime? // lease held by the server-side batch chain (keeps audits running with the tab closed)
   isPublic      Boolean          @default(false)
   shareToken    String?          @unique
   sharePassword String?

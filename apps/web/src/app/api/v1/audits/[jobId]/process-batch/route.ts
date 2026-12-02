@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { prisma } from "@speedpilot/database";
 import { getOrCreateDefaultWorkspace } from "@/lib/db";
 import { executeAuditAsync, CustomAuditKeys } from "@/lib/audit-runner";
+import { ensureDrainer, startDrainerHop } from "@/lib/audit-drainer";
 
 export const maxDuration = 60;
 
@@ -22,7 +23,62 @@ export async function POST(
       return NextResponse.json({ error: "Audit job not found" }, { status: 404 });
     }
 
+    const customKeys: CustomAuditKeys = {
+      googleKey: req.headers.get("x-custom-google-key") || undefined,
+      aiKey: req.headers.get("x-custom-ai-key") || undefined,
+      aiProvider: req.headers.get("x-custom-ai-provider") || undefined,
+      aiModel: req.headers.get("x-custom-ai-model") || undefined,
+      aiBaseUrl: req.headers.get("x-custom-ai-base-url") || undefined,
+    };
+    const origin = req.nextUrl.origin;
+    const fwdHeaders = new Headers(req.headers);
+
+    // Background hop of the server-side chain: reply now, run one batch in after(), then start the next hop.
+    if (req.nextUrl.searchParams.get("background") === "1") {
+      const hop = Number(req.headers.get("x-drainer-hop")) || 1;
+      after(async () => {
+       try {
+        await prisma.auditJob.update({ where: { id: job.id }, data: { drainerAt: new Date() } });
+        let finished = false;
+        try {
+          finished = (await runBatch(job, customKeys)).isAllFinished;
+        } catch (err) {
+          console.error(`Drainer hop ${hop} for ${job.id} errored:`, err);
+          await new Promise((r) => setTimeout(r, 5000));
+        }
+        if (finished || hop >= MAX_HOPS) {
+          await prisma.auditJob.update({ where: { id: job.id }, data: { drainerAt: null } });
+          return;
+        }
+        await prisma.auditJob.update({ where: { id: job.id }, data: { drainerAt: new Date() } });
+        await startDrainerHop(origin, job.id, fwdHeaders, hop + 1);
+       } catch (err) {
+        console.error(`Drainer hop ${hop} for ${job.id} stopped:`, err); // lease expires; next page load or resume restarts it
+       }
+      });
+      return NextResponse.json({ data: { started: true } }, { status: 202 });
+    }
+
+    const data = await runBatch(job, customKeys);
+    // Make sure a server-side chain is running (no-op if one holds the lease) so closing the tab doesn't stop the audit.
+    if (!data.isAllFinished) after(() => ensureDrainer(origin, job.id, fwdHeaders));
+    return NextResponse.json({ data });
+  } catch (error: unknown) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+  }
+}
+
+const MAX_HOPS = 1500;
+
+async function runBatch(job: { id: string; totalUrls: number }, customKeys: CustomAuditKeys) {
+    const jobId = job.id;
     const BATCH_SIZE = 6;
+
+    // Executions paused by the results-page watchdog are resumable work.
+    await prisma.auditExecution.updateMany({
+      where: { auditJobId: job.id, status: "PAUSED" },
+      data: { status: "QUEUED", errorMessage: null },
+    });
 
     // 1. Fetch existing queued executions
     let queuedExecutions = await prisma.auditExecution.findMany({
@@ -68,16 +124,14 @@ export async function POST(
         where: { id: job.id },
         select: { completedUrls: true, totalUrls: true },
       });
-      return NextResponse.json({
-        data: {
+      return {
           batchProcessed: 0,
           remainingQueued: liveInFlight,
           totalCompleted: refreshed?.completedUrls ?? 0,
           totalUrls: refreshed?.totalUrls ?? job.totalUrls,
           isAllFinished: false,
           status: "PROCESSING",
-        },
-      });
+      };
     }
 
     // 3. If there are still 0 executions, then every execution in the job is finished (COMPLETED or FAILED)
@@ -103,8 +157,7 @@ export async function POST(
         },
       });
 
-      return NextResponse.json({
-        data: {
+      return {
           batchProcessed: 0,
           remainingQueued: 0,
           totalCompleted: completedCount,
@@ -114,8 +167,7 @@ export async function POST(
           message: failedCount > 0
             ? `Audit finished: ${completedCount} completed, ${failedCount} failed.`
             : "All audit executions have completed.",
-        },
-      });
+      };
     }
 
     // Keep job in PROCESSING state and update startedAt
@@ -126,14 +178,6 @@ export async function POST(
         startedAt: new Date(),
       },
     });
-
-    const customKeys: CustomAuditKeys = {
-      googleKey: req.headers.get("x-custom-google-key") || undefined,
-      aiKey: req.headers.get("x-custom-ai-key") || undefined,
-      aiProvider: req.headers.get("x-custom-ai-provider") || undefined,
-      aiModel: req.headers.get("x-custom-ai-model") || undefined,
-      aiBaseUrl: req.headers.get("x-custom-ai-base-url") || undefined,
-    };
 
     // Run batch with controlled concurrency (6 parallel workers for rapid micro-batches)
     const CONCURRENCY = 6;
@@ -190,17 +234,12 @@ export async function POST(
       });
     }
 
-    return NextResponse.json({
-      data: {
+    return {
         batchProcessed: queuedExecutions.length,
         remainingQueued: remainingPending,
         totalCompleted: refreshedJob?.completedUrls ?? 0,
         totalUrls: refreshedJob?.totalUrls ?? 0,
         isAllFinished,
         status: isAllFinished ? finalJobStatus : "PROCESSING",
-      },
-    });
-  } catch (error: unknown) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
-  }
+    };
 }

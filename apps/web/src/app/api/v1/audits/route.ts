@@ -5,7 +5,7 @@ export const maxDuration = 60;
 import { TriggerAuditSchema, validateAndNormalizeUrl } from "@speedpilot/shared";
 import { getOrCreateDefaultWorkspace } from "@/lib/db";
 import { getWorkspaceTier } from "@/lib/subscription";
-import { executeAuditAsync } from "@/lib/audit-runner";
+import { ensureDrainer } from "@/lib/audit-drainer";
 
 export async function GET() {
   try {
@@ -71,10 +71,6 @@ export async function POST(req: NextRequest) {
     const dbTier = await getWorkspaceTier(workspace.id);
     const userTier = dbTier !== "FREE" ? dbTier : (req.headers.get("x-user-tier") || "FREE");
     const customGoogleKey = req.headers.get("x-custom-google-key") || undefined;
-    const customAiKey = req.headers.get("x-custom-ai-key") || undefined;
-    const customAiProvider = req.headers.get("x-custom-ai-provider") || undefined;
-    const customAiModel = req.headers.get("x-custom-ai-model") || undefined;
-    const customAiBaseUrl = req.headers.get("x-custom-ai-base-url") || undefined;
 
     if (normalizedList.length === 0) {
       return NextResponse.json({ error: "No valid URLs provided" }, { status: 400 });
@@ -161,48 +157,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Kick off one parallel wave in the background (after() keeps the function alive past the 202).
-    // Only one wave so it finishes inside maxDuration; the results page's process-batch calls drain the rest.
-    const CONCURRENCY_LIMIT = 8;
-    const firstWave = executionTasks.slice(0, CONCURRENCY_LIMIT);
-    after(async () => {
-      try {
-        let taskIndex = 0;
-        async function runWorker() {
-          while (taskIndex < firstWave.length) {
-            const currentTask = firstWave[taskIndex++];
-            if (!currentTask) break;
-            try {
-              await executeAuditAsync(
-                currentTask.executionId,
-                auditJob.id,
-                currentTask.url,
-                currentTask.device,
-                {
-                  googleKey: customGoogleKey,
-                  aiKey: customAiKey,
-                  aiProvider: customAiProvider,
-                  aiModel: customAiModel,
-                  aiBaseUrl: customAiBaseUrl,
-                }
-              );
-            } catch (e) {
-              console.error(`Audit error for ${currentTask.url}:`, e);
-            }
-            // Ultra-brief pacing delay (50ms) between tasks to maximize throughput
-            await new Promise((r) => setTimeout(r, 50));
-          }
-        }
-
-        const workers = Array.from(
-          { length: firstWave.length },
-          () => runWorker()
-        );
-        await Promise.all(workers);
-      } catch (err) {
-        console.error("Background audit runner error:", err);
-      }
-    });
+    // Start the server-side batch chain (see lib/audit-drainer.ts): the audit keeps running with no tab open.
+    const origin = req.nextUrl.origin;
+    const fwdHeaders = new Headers(req.headers);
+    after(() => ensureDrainer(origin, auditJob.id, fwdHeaders));
 
     return NextResponse.json(
       {
